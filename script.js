@@ -3,28 +3,101 @@ const cd = document.getElementById('cd-time');
 const message = document.getElementById('message');
 const replay = document.getElementById('toggle-replay');
 const overlay = document.getElementById('overlay');
+const muteBtn = document.getElementById('muteBtn');
+const fsBtn = document.getElementById('fsBtn');
 
 const sounds = {
     tick: new Audio('audio/countdown.wav'),
     midnight: new Audio('audio/firework.wav')
 };
 
-// Repeat the firework sound automatically.
+sounds.tick.preload = 'auto';
+sounds.midnight.preload = 'auto';
 sounds.midnight.loop = true;
 
 let muted = false;
+let audioEnabled = false;
+let audioContext = null;
+let audioSources = [];
 let scene = null;
 let celebrated = false;
 let countdownFrame = null;
 let fireworksActive = false;
 let fallbackAudioTimer = null;
 
-function play(name) {
-    if (!muted) {
-        const audio = sounds[name];
-        audio.currentTime = 0;
-        audio.play().catch(() => {});
+muteBtn.textContent = 'Enable Audio';
+
+function updateAudioButton() {
+    muteBtn.textContent = !audioEnabled
+        ? 'Enable Audio'
+        : muted
+            ? 'Audio: OFF'
+            : 'Audio: ON';
+}
+
+async function unlockAudio() {
+    try {
+        if (!audioContext) {
+            const AudioContextClass =
+                window.AudioContext ||
+                window.webkitAudioContext;
+
+            if (AudioContextClass) {
+                audioContext = new AudioContextClass();
+
+                audioSources = Object.values(sounds).map(audio => {
+                    const source =
+                        audioContext.createMediaElementSource(audio);
+
+                    source.connect(audioContext.destination);
+
+                    return source;
+                });
+            }
+        }
+
+        if (audioContext &&
+            audioContext.state !== 'running') {
+            await audioContext.resume();
+        }
+
+        audioEnabled = true;
+        muted = false;
+
+        Object.values(sounds).forEach(audio => {
+            audio.muted = false;
+        });
+
+        if (fireworksActive) {
+            await sounds.midnight.play();
+        } else {
+            sounds.tick.currentTime = 0;
+            await sounds.tick.play();
+        }
+
+        updateAudioButton();
+
+    } catch (error) {
+        audioEnabled = false;
+        updateAudioButton();
+
+        console.warn('Audio activation failed:', error);
     }
+}
+
+function play(name) {
+    if (!audioEnabled || muted) return;
+
+    const audio = sounds[name];
+
+    audio.currentTime = 0;
+
+    audio.play().catch(error => {
+        console.warn('Audio playback failed:', error);
+
+        audioEnabled = false;
+        updateAudioButton();
+    });
 }
 
 function startFireworkAudio() {
@@ -33,8 +106,13 @@ function startFireworkAudio() {
     sounds.midnight.loop = true;
     sounds.midnight.currentTime = 0;
 
-    if (!muted) {
-        sounds.midnight.play().catch(() => {});
+    if (audioEnabled && !muted) {
+        sounds.midnight.play().catch(error => {
+            audioEnabled = false;
+            updateAudioButton();
+
+            console.warn(error);
+        });
     }
 }
 
@@ -47,10 +125,49 @@ function stopFireworkAudio() {
     clearTimeout(fallbackAudioTimer);
 }
 
+muteBtn.onclick = async () => {
+    if (!audioEnabled) {
+        await unlockAudio();
+        return;
+    }
+
+    muted = !muted;
+
+    Object.values(sounds).forEach(audio => {
+        audio.muted = muted;
+    });
+
+    updateAudioButton();
+
+    if (muted) {
+        sounds.tick.pause();
+        sounds.midnight.pause();
+
+    } else {
+        if (audioContext &&
+            audioContext.state !== 'running') {
+            await audioContext.resume();
+        }
+
+        if (fireworksActive) {
+            sounds.midnight.play().catch(() => {
+                audioEnabled = false;
+                updateAudioButton();
+            });
+
+        } else if (!celebrated) {
+            play('tick');
+        }
+    }
+};
+
 function countdown() {
     cancelAnimationFrame(countdownFrame);
 
     stopFireworkAudio();
+
+    sounds.tick.pause();
+    sounds.tick.currentTime = 0;
 
     celebrated = false;
 
@@ -68,6 +185,7 @@ function countdown() {
     }
 
     const start = performance.now();
+
     let last = 0;
 
     function frame(now) {
@@ -79,11 +197,13 @@ function countdown() {
         if (remaining !== last && remaining > 0) {
             cd.textContent = remaining;
             play('tick');
+
             last = remaining;
         }
 
         if (remaining > 0) {
-            countdownFrame = requestAnimationFrame(frame);
+            countdownFrame =
+                requestAnimationFrame(frame);
         } else {
             celebrate();
         }
@@ -97,7 +217,9 @@ function celebrate() {
 
     celebrated = true;
 
-    cd.style.transition = 'opacity .5s, transform .5s';
+    cd.style.transition =
+        'opacity .5s, transform .5s';
+
     cd.style.opacity = '0';
     cd.style.transform = 'scale(2)';
 
@@ -128,28 +250,15 @@ function celebrate() {
     replay.style.display = 'block';
 }
 
-replay.onclick = countdown;
-
-document.getElementById('muteBtn').onclick = () => {
-    muted = !muted;
-
-    Object.values(sounds).forEach(audio => {
-        audio.muted = muted;
-    });
-
-    document.getElementById('muteBtn').textContent =
-        'Audio: ' + (muted ? 'OFF' : 'ON');
-
-    if (!muted) {
-        if (fireworksActive) {
-            sounds.midnight.play().catch(() => {});
-        } else if (!celebrated) {
-            play('tick');
-        }
+replay.onclick = async () => {
+    if (!audioEnabled) {
+        await unlockAudio();
     }
+
+    countdown();
 };
 
-document.getElementById('fsBtn').onclick = () => {
+fsBtn.onclick = () => {
     if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
     } else {
@@ -192,6 +301,7 @@ document.getElementById('fsBtn').onclick = () => {
                 );
 
                 this.renderer.shadowMap.enabled = true;
+
                 this.renderer.shadowMap.type =
                     THREE.PCFSoftShadowMap;
 
@@ -262,7 +372,10 @@ document.getElementById('fsBtn').onclick = () => {
 
             addLights() {
                 const ambientLight =
-                    new THREE.AmbientLight(0x202040, 0.5);
+                    new THREE.AmbientLight(
+                        0x202040,
+                        0.5
+                    );
 
                 this.scene.add(ambientLight);
 
@@ -290,7 +403,9 @@ document.getElementById('fsBtn').onclick = () => {
             }
 
             addStars() {
-                const geometry = new THREE.BufferGeometry();
+                const geometry =
+                    new THREE.BufferGeometry();
+
                 const vertices = [];
 
                 for (let i = 0; i < 5000; i++) {
@@ -309,10 +424,11 @@ document.getElementById('fsBtn').onclick = () => {
                     )
                 );
 
-                const material = new THREE.PointsMaterial({
-                    color: 0x888888,
-                    size: 0.1
-                });
+                const material =
+                    new THREE.PointsMaterial({
+                        color: 0x888888,
+                        size: 0.1
+                    });
 
                 this.stars = new THREE.Points(
                     geometry,
@@ -333,13 +449,15 @@ document.getElementById('fsBtn').onclick = () => {
                     });
 
                 for (let i = 0; i < 100; i++) {
-                    const height = Math.random() * 15 + 2;
+                    const height =
+                        Math.random() * 15 + 2;
 
-                    const geometry = new THREE.BoxGeometry(
-                        1,
-                        height,
-                        1
-                    );
+                    const geometry =
+                        new THREE.BoxGeometry(
+                            1,
+                            height,
+                            1
+                        );
 
                     const building = new THREE.Mesh(
                         geometry,
@@ -369,6 +487,7 @@ document.getElementById('fsBtn').onclick = () => {
                         font => {
                             this.font = font;
                             this.fontsLoaded = true;
+
                             resolve();
                         },
 
@@ -454,9 +573,8 @@ document.getElementById('fsBtn').onclick = () => {
                 const digitSpacing = 4.8;
 
                 for (let i = 0; i < textString.length; i++) {
-                    const digit = this.createDigit(
-                        textString[i]
-                    );
+                    const digit =
+                        this.createDigit(textString[i]);
 
                     digit.position.set(
                         (i - (textString.length - 1) / 2)
@@ -517,7 +635,6 @@ document.getElementById('fsBtn').onclick = () => {
                 group.rotation.set(0, 0, 0);
 
                 const newDigit = this.createDigit('7');
-
                 const slideDistance = 6.5;
 
                 newDigit.position.set(
@@ -548,8 +665,6 @@ document.getElementById('fsBtn').onclick = () => {
                     }
                 });
 
-                // Slide the number 6 upward.
-
                 this.slideTimeline.to(
                     oldDigit.position,
                     {
@@ -559,8 +674,6 @@ document.getElementById('fsBtn').onclick = () => {
                     },
                     0
                 );
-
-                // Slide the number 7 in from below.
 
                 this.slideTimeline.to(
                     newDigit.position,
@@ -603,6 +716,7 @@ document.getElementById('fsBtn').onclick = () => {
 
                 this.fireworks.forEach(firework => {
                     this.scene.remove(firework);
+
                     firework.geometry.dispose();
                     firework.material.dispose();
                 });
@@ -620,15 +734,10 @@ document.getElementById('fsBtn').onclick = () => {
 
                 this.spawnFirework();
 
-                // Create new fireworks every 500 ms.
-
                 this.fireworkInterval = setInterval(
                     () => this.spawnFirework(),
                     500
                 );
-
-                // Stop launching fireworks after 10 seconds.
-                // Audio continues until all particles disappear.
 
                 this.fireworkTimeout = setTimeout(() => {
                     clearInterval(this.fireworkInterval);
@@ -640,7 +749,8 @@ document.getElementById('fsBtn').onclick = () => {
             }
 
             spawnFirework() {
-                const geometry = new THREE.BufferGeometry();
+                const geometry =
+                    new THREE.BufferGeometry();
 
                 const count = 100;
 
@@ -695,19 +805,20 @@ document.getElementById('fsBtn').onclick = () => {
                     )
                 );
 
-                const material = new THREE.PointsMaterial({
-                    size: 0.2,
+                const material =
+                    new THREE.PointsMaterial({
+                        size: 0.2,
 
-                    color: new THREE.Color(
-                        Math.random(),
-                        Math.random(),
-                        Math.random()
-                    ),
+                        color: new THREE.Color(
+                            Math.random(),
+                            Math.random(),
+                            Math.random()
+                        ),
 
-                    transparent: true,
-                    blending: THREE.AdditiveBlending,
-                    depthWrite: false
-                });
+                        transparent: true,
+                        blending: THREE.AdditiveBlending,
+                        depthWrite: false
+                    });
 
                 const points = new THREE.Points(
                     geometry,
@@ -723,7 +834,8 @@ document.getElementById('fsBtn').onclick = () => {
 
             onWindowResize() {
                 this.camera.aspect =
-                    window.innerWidth / window.innerHeight;
+                    window.innerWidth /
+                    window.innerHeight;
 
                 this.camera.updateProjectionMatrix();
 
@@ -745,9 +857,6 @@ document.getElementById('fsBtn').onclick = () => {
                 const mouseY =
                     -(event.clientY / window.innerHeight)
                     * 2 + 1;
-
-                // Background movement only.
-                // The year never rotates.
 
                 if (this.stars) {
                     gsap.to(this.stars.rotation, {
@@ -774,7 +883,8 @@ document.getElementById('fsBtn').onclick = () => {
                     index >= 0;
                     index--
                 ) {
-                    const firework = this.fireworks[index];
+                    const firework =
+                        this.fireworks[index];
 
                     const positions =
                         firework.geometry.attributes
@@ -816,9 +926,6 @@ document.getElementById('fsBtn').onclick = () => {
                         this.fireworks.splice(index, 1);
                     }
                 }
-
-                // Stop the looping audio only when no
-                // fireworks remain visible on the screen.
 
                 if (
                     this.celebrationRunning &&
