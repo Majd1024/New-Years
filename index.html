@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2027 | Midnight Horizon</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;700&family=Space+Grotesk:wght@300;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div id="canvas-container">
+        <canvas id="webgl-canvas"></canvas>
+    </div>
+
+    <div id="overlay"></div>
+
+    <div class="ui-layer">
+        <nav>
+            <div class="logo"></div>
+            <div class="controls">
+                <button id="toggle-replay">Replay</button>
+                <button id="muteBtn">Audio: ON</button>
+                <button id="fsBtn">Fullscreen</button> 
+            </div>
+        </nav>
+
+        <div class="countdown-container">
+            <div id="cd-time">3</div>
+            <div id="message" style="margin-top: 1rem; font-size: 1.5rem;">HAPPY NEW YEAR 2027!</div>
+        </div>
+
+   <!--     <footer class="glass" style="width: fit-content;">
+            <p>2026 → 2027</p>
+        </footer> -->
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
